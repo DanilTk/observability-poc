@@ -1,0 +1,73 @@
+### Create an order (reactive Mono). Triggers order-events -> notification-service -> notification-events -> order marked NOTIFIED
+POST http://localhost:8081/api/orders
+Content-Type: application/json
+X-Correlation-Id: my-first-order
+
+{"customer": "alice", "item": "book", "amount": 12.5}
+
+### List orders (reactive Flux)
+GET http://localhost:8081/api/orders
+
+### One order (Mono)
+GET http://localhost:8081/api/orders/1
+
+### SSE stream (Flux), re-emits all orders every 2s
+GET http://localhost:8081/api/orders/stream
+Accept: text/event-stream
+
+### Plain REST -> publish a Kafka event (consumed by notification-service)
+POST http://localhost:8081/api/events
+Content-Type: application/json
+
+{"message": "hello from REST"}
+
+### Publish N events at once
+POST http://localhost:8081/api/events/burst?count=100
+
+### Slow / failing endpoints for the dashboards
+GET http://localhost:8081/api/chaos/slow?ms=1500
+
+###
+GET http://localhost:8081/api/chaos/error
+
+### notification-service (blocking MVC REST)
+GET http://localhost:8082/api/notifications
+
+###
+GET http://localhost:8082/api/notifications/stats
+
+### notification-service: reactive API (Mono/Flux on MVC, blocking JPA offloaded to boundedElastic)
+GET http://localhost:8082/api/reactive/notifications
+
+###
+GET http://localhost:8082/api/reactive/notifications/1
+
+### SSE: only notifications created after you connect (create an order in another request)
+GET http://localhost:8082/api/reactive/notifications/stream
+Accept: text/event-stream
+
+### gRPC: order-service -> notification-service (unary)
+GET http://localhost:8081/api/grpc/orders/1/notifications
+X-Correlation-Id: grpc-demo
+
+### gRPC server-streaming
+GET http://localhost:8081/api/grpc/notifications/recent?limit=5
+
+### gRPC failures: INVALID_ARGUMENT -> 400, INTERNAL (after 800ms) -> 502
+GET http://localhost:8081/api/grpc/orders/0/notifications
+
+###
+GET http://localhost:8081/api/grpc/orders/-1/notifications
+
+### GraphQL: notification-service -> order-service
+GET http://localhost:8082/api/graphql/notifications/1/order
+X-Correlation-Id: graphql-demo
+
+###
+GET http://localhost:8082/api/graphql/orders?status=NOTIFIED
+
+### GraphQL server directly (UI: http://localhost:8081/graphiql)
+POST http://localhost:8081/graphql
+Content-Type: application/json
+
+{"query": "{ orders(status: \"NOTIFIED\") { id customer status } }"}

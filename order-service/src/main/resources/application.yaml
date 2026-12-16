@@ -1,0 +1,83 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: order-service
+  reactor:
+    context-propagation: auto
+  r2dbc:
+    url: r2dbc:postgresql://localhost:5432/orders
+    username: poc
+    password: poc
+  sql:
+    init:
+      mode: always
+  kafka:
+    bootstrap-servers: localhost:29092
+    properties:
+      schema.registry.url: http://localhost:8085
+    template:
+      observation-enabled: true
+    listener:
+      concurrency: 3        # = partitions of our topics
+      observation-enabled: true
+    producer:
+      acks: all
+      compression-type: lz4
+      batch-size: 64KB
+      properties:
+        linger.ms: 5        # small batching window: far fewer requests under load
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: io.confluent.kafka.serializers.json.KafkaJsonSchemaSerializer
+    consumer:
+      group-id: order-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: io.confluent.kafka.serializers.json.KafkaJsonSchemaDeserializer
+
+  grpc:
+    client:
+      channel:
+        notification:
+          target: localhost:9082
+  graphql:
+    graphiql:
+      enabled: true         # http://localhost:8081/graphiql
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  metrics:
+    distribution:
+      # A handful of fixed buckets instead of percentiles-histogram (~70 buckets per series): far fewer series
+      # in Prometheus at high request volume, still enough for histogram_quantile().
+      slo:
+        http.server.requests: 10ms,50ms,100ms,250ms,500ms,1s,2s,5s
+        grpc.client: 5ms,10ms,50ms,100ms,500ms,1s,5s
+        graphql.request: 5ms,10ms,50ms,100ms,500ms,1s,5s
+        r2dbc.query: 1ms,5ms,10ms,50ms,100ms,500ms,1s,5s
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      # PoC: sample everything so every request has a trace. For real load use a lower value or tail sampling in an
+      # OpenTelemetry Collector (keep errors + slow requests); unsampled requests still get a traceId in logs.
+      probability: ${TRACING_SAMPLING:1.0}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+
+# Logbook's WebFlux autoconfigure is not Spring Boot 4 compatible yet (needs a removed class);
+# the filter is registered manually in LogbookWebFluxConfig instead.
+spring.autoconfigure.exclude: org.zalando.logbook.autoconfigure.webflux.LogbookWebFluxAutoConfiguration
+
+observability:
+  sql:
+    slow-query-threshold-ms: 1000

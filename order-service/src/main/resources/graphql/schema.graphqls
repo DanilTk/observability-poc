@@ -1,0 +1,15 @@
+type Query {
+    "All orders, optionally filtered by status (CREATED / NOTIFIED)."
+    orders(status: String): [Order!]!
+    "One order or null."
+    order(id: ID!): Order
+}
+
+type Order {
+    id: ID!
+    customer: String!
+    item: String!
+    amount: Float!
+    status: String!
+    createdAt: String!
+}

@@ -1,0 +1,87 @@
+server:
+  port: 8082
+  tomcat:
+    mbeanregistry:
+      enabled: true   # exposes tomcat.threads.* (busy / current / max) as metrics
+
+spring:
+  application:
+    name: notification-service
+  datasource:
+    url: jdbc:postgresql://localhost:5432/notifications
+    username: poc
+    password: poc
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  kafka:
+    bootstrap-servers: localhost:29092
+    properties:
+      schema.registry.url: http://localhost:8085
+    template:
+      observation-enabled: true
+    listener:
+      concurrency: 3        # = partitions of our topics
+      observation-enabled: true
+    producer:
+      acks: all
+      compression-type: lz4
+      batch-size: 64KB
+      properties:
+        linger.ms: 5        # small batching window: far fewer requests under load
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: io.confluent.kafka.serializers.json.KafkaJsonSchemaSerializer
+    consumer:
+      group-id: notification-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: io.confluent.kafka.serializers.json.KafkaJsonSchemaDeserializer
+
+  grpc:
+    server:
+      port: 9082
+
+order-service:
+  graphql:
+    url: http://localhost:8081/graphql
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,threaddump
+  metrics:
+    distribution:
+      # A handful of fixed buckets instead of percentiles-histogram (~70 buckets per series): far fewer series
+      # in Prometheus at high request volume, still enough for histogram_quantile().
+      slo:
+        http.server.requests: 10ms,50ms,100ms,250ms,500ms,1s,2s,5s
+        grpc.server: 5ms,10ms,50ms,100ms,500ms,1s,5s
+        http.client.requests: 10ms,50ms,100ms,250ms,500ms,1s,5s
+        jdbc.query: 1ms,5ms,10ms,50ms,100ms,500ms,1s,5s
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      # PoC: sample everything so every request has a trace. For real load use a lower value or tail sampling in an
+      # OpenTelemetry Collector (keep errors + slow requests); unsampled requests still get a traceId in logs.
+      probability: ${TRACING_SAMPLING:1.0}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+
+jdbc:
+  includes: query            # skip per-connection / per-result-set observations (very chatty under load)
+  datasource-proxy:
+    slow-query:
+      enable-logging: true
+      log-level: WARN
+      logger-name: SLOW_SQL
+      threshold: 1           # seconds (library only supports whole seconds)
+    query:
+      enable-logging: false  # never log every statement

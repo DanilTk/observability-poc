@@ -1,0 +1,83 @@
+# Apps -> this collector -> Tempo / Prometheus.
+#
+# Metrics (service graph, span metrics) are derived from ALL spans *before* sampling, so rates stay correct.
+# Only the traces stored in Tempo are sampled (tail sampling): every error and every slow trace is kept,
+# the rest is sampled at ${TRACE_SAMPLE_PERCENT}%.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+    spike_limit_percentage: 20
+  batch:
+    send_batch_size: 1024
+    timeout: 2s
+  tail_sampling:
+    decision_wait: 10s            # wait for the whole trace (spans of both services + Kafka hops) before deciding
+    num_traces: 50000
+    expected_new_traces_per_sec: 1000
+    policies:
+      - name: keep-errors
+        type: status_code
+        status_code: { status_codes: [ERROR] }
+      - name: keep-slow
+        type: latency
+        latency: { threshold_ms: 500 }
+      - name: sample-the-rest
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: ${env:TRACE_SAMPLE_PERCENT}
+
+connectors:
+  forward: {}
+  service_graph:
+    latency_histogram_buckets: [10ms, 50ms, 100ms, 250ms, 500ms, 1s, 2s, 5s]
+    store: { ttl: 5s, max_items: 10000 }
+    virtual_node_peer_attributes: [peer.service, db.name, db.system, messaging.system, rpc.system]
+    metrics_flush_interval: 5s
+  span_metrics:
+    histogram:
+      unit: s
+      explicit:
+        buckets: [10ms, 50ms, 100ms, 250ms, 500ms, 1s, 2s, 5s]
+    metrics_flush_interval: 5s
+
+exporters:
+  otlp_grpc/tempo:
+    endpoint: tempo:4317
+    tls: { insecure: true }
+    sending_queue: { queue_size: 5000 }
+    retry_on_failure: { enabled: true, max_elapsed_time: 60s }
+  prometheus_remote_write:
+    endpoint: http://prometheus:9090/api/v1/write
+
+service:
+  telemetry:
+    metrics:
+      level: detailed
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+  pipelines:
+    traces/all:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [service_graph, span_metrics, forward]
+    traces/sampled:
+      receivers: [forward]
+      processors: [tail_sampling, batch]
+      exporters: [otlp_grpc/tempo]
+    metrics/derived:
+      receivers: [service_graph, span_metrics]
+      processors: [batch]
+      exporters: [prometheus_remote_write]

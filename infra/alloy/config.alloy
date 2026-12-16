@@ -1,0 +1,39 @@
+// Reads every business topic and writes each message to Loki as one log line, so the messages
+// can be browsed in Grafana (like Kafka UI). Messages are produced with the Schema Registry
+// wire format: 1 magic byte + 4 bytes schema id + JSON. The prefix is stripped here.
+loki.source.kafka "events" {
+  brokers                = ["kafka:9092"]
+  topics                 = ["order-events", "notification-events", "demo-events"]
+  group_id               = "alloy-loki-viewer"
+  use_incoming_timestamp = true
+  labels                 = { job = "kafka-events" }
+  relabel_rules          = loki.relabel.kafka.rules
+  forward_to             = [loki.process.kafka.receiver]
+}
+
+loki.relabel "kafka" {
+  forward_to = []
+  rule {
+    source_labels = ["__meta_kafka_topic"]
+    target_label  = "topic"
+  }
+  rule {
+    source_labels = ["__meta_kafka_partition"]
+    target_label  = "partition"
+  }
+}
+
+loki.process "kafka" {
+  // drop the wire-format prefix (non printable bytes) in front of the JSON
+  stage.replace {
+    expression = "^([\\x00-\\x1f]+)\\{"
+    replace    = ""
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
